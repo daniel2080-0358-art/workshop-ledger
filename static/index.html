@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Workshop Ledger — Inventory & Accounting</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen antialiased">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-5 right-5 z-50 hidden max-w-md rounded-lg px-4 py-3 text-sm font-medium shadow-lg transition-all"></div>
+
+  <!-- Top Navigation -->
+  <header class="bg-slate-900 text-white shadow">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="h-9 w-9 rounded-lg bg-indigo-500 flex items-center justify-center font-bold text-lg">W</div>
+        <div>
+          <h1 class="text-lg font-semibold leading-tight">Workshop Ledger</h1>
+          <p class="text-xs text-slate-400">Append-Only Inventory & Double-Entry Accounting</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-3">
+        <button onclick="loadAll()" class="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700">
+          Refresh Data
+        </button>
+        <a href="/docs" target="_blank" class="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white">
+          Swagger API Docs
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Catalog SKUs</p>
+        <p id="kpi-skus" class="mt-1 text-2xl font-bold text-slate-900">—</p>
+        <p id="kpi-low-stock" class="mt-1 text-xs text-slate-500">Checking stock levels...</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Shelf Inventory Value</p>
+        <p id="kpi-inv-value" class="mt-1 text-2xl font-bold text-slate-900">—</p>
+        <p class="mt-1 text-xs text-slate-500">Based on weighted avg cost</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Active Repair Jobs</p>
+        <p id="kpi-open-jobs" class="mt-1 text-2xl font-bold text-slate-900">—</p>
+        <p id="kpi-closed-jobs" class="mt-1 text-xs text-slate-500">—</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium uppercase tracking-wider text-slate-500">Double-Entry Ledger</p>
+        <div class="mt-1 flex items-center gap-2">
+          <span id="kpi-ledger-badge" class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold bg-slate-100 text-slate-700">Loading...</span>
+        </div>
+        <p id="kpi-ledger-total" class="mt-1.5 text-xs text-slate-500">Debits = Credits</p>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <div class="border-b border-slate-200 flex items-center gap-6">
+      <button id="tab-btn-inventory" onclick="switchTab('inventory')" class="pb-3 text-sm font-semibold border-b-2 border-indigo-600 text-indigo-600">
+        Inventory & Procurement
+      </button>
+      <button id="tab-btn-jobs" onclick="switchTab('jobs')" class="pb-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-800">
+        Repair Jobs
+      </button>
+      <button id="tab-btn-ledger" onclick="switchTab('ledger')" class="pb-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-800">
+        Trial Balance
+      </button>
+    </div>
+
+    <!-- TAB 1: INVENTORY & PROCUREMENT -->
+    <section id="tab-inventory" class="space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">Parts Catalog & Live Shelf Stock</h2>
+          <p class="text-xs text-slate-500">Computed live via SUM(quantity_delta) across append-only inventory movements.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="openModal('modal-supplier')" class="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+            + Add Supplier
+          </button>
+          <button onclick="openModal('modal-part')" class="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+            + Add Part SKU
+          </button>
+          <button onclick="openReceiveModal()" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-sm">
+            + Receive Supplier Bill
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-sm">
+          <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <tr>
+              <th class="px-4 py-3">SKU</th>
+              <th class="px-4 py-3">Part Name</th>
+              <th class="px-4 py-3">Category</th>
+              <th class="px-4 py-3 text-right">On Hand</th>
+              <th class="px-4 py-3 text-right">Reorder At</th>
+              <th class="px-4 py-3 text-right">Weighted Avg Cost</th>
+              <th class="px-4 py-3 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody id="parts-tbody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: REPAIR JOBS -->
+    <section id="tab-jobs" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">Customer Vehicle Repair Jobs</h2>
+          <p class="text-xs text-slate-500">Install parts (negative-stock guarded) and close jobs to compute exact Gross Profit & Margin %.</p>
+        </div>
+        <button onclick="openModal('modal-job')" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shadow-sm">
+          + Open Repair Job
+        </button>
+      </div>
+
+      <div id="jobs-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- TAB 3: TRIAL BALANCE -->
+    <section id="tab-ledger" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">Double-Entry Trial Balance</h2>
+          <p class="text-xs text-slate-500">Protected by a PostgreSQL DEFERRABLE INITIALLY DEFERRED constraint trigger.</p>
+        </div>
+        <span id="ledger-status-pill" class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"></span>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-sm">
+          <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <tr>
+              <th class="px-4 py-3">Code</th>
+              <th class="px-4 py-3">Account Name</th>
+              <th class="px-4 py-3">Type</th>
+              <th class="px-4 py-3 text-right">Total Debit</th>
+              <th class="px-4 py-3 text-right">Total Credit</th>
+            </tr>
+          </thead>
+          <tbody id="ledger-tbody" class="divide-y divide-slate-100"></tbody>
+          <tfoot id="ledger-tfoot" class="bg-slate-50 font-semibold text-slate-900"></tfoot>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MODAL: Add Supplier -->
+  <div id="modal-supplier" class="fixed inset-0 z-40 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+      <h3 class="text-base font-semibold mb-4">Add Supplier</h3>
+      <form id="form-supplier" class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Supplier Name *</label>
+          <input name="name" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="e.g., Kathmandu Genuine Parts" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Phone</label>
+            <input name="phone" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="9801000000" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Credit Days</label>
+            <input name="credit_days" type="number" min="0" value="15" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Address</label>
+          <input name="address" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Teku Auto Market" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="closeModal('modal-supplier')" class="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Save Supplier</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Add Part -->
+  <div id="modal-part" class="fixed inset-0 z-40 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+      <h3 class="text-base font-semibold mb-4">Add New Part SKU</h3>
+      <form id="form-part" class="space-y-3">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">SKU *</label>
+            <input name="sku" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase" placeholder="SPK-NGK-IR" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Category *</label>
+            <input name="category" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Ignition" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Canonical Name *</label>
+          <input name="canonical_name" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="NGK Iridium Spark Plug" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Vehicle Compatibility</label>
+          <input name="vehicle_compatibility" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Suzuki / Hyundai Petrol" />
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Unit</label>
+            <input name="unit" value="pcs" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Reorder At</label>
+            <input name="reorder_level" type="number" step="0.001" min="0" value="4" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Markup %</label>
+            <input name="default_markup_pct" type="number" step="0.01" min="0" value="25" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="closeModal('modal-part')" class="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Create Part</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Receive Supplier Stock -->
+  <div id="modal-receive" class="fixed inset-0 z-40 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+      <h3 class="text-base font-semibold mb-1">Receive Supplier Bill & Post Stock</h3>
+      <p class="text-xs text-slate-500 mb-4">Creates the purchase invoice, appends shelf stock, and posts the balanced ledger entry.</p>
+      <form id="form-receive" class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Supplier *</label>
+          <select id="receive-supplier" name="supplier_id" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Bill / Invoice # *</label>
+            <input id="receive-inv-num" name="invoice_number" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="INV-205" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Invoice Date *</label>
+            <input id="receive-date" name="invoice_date" type="date" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Part SKU *</label>
+          <select id="receive-part" name="part_id" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"></select>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Quantity *</label>
+            <input name="quantity" type="number" step="0.001" min="0.001" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="5" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Unit Cost *</label>
+            <input name="unit_cost" type="number" step="0.01" min="0" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="1200" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">VAT / Tax</label>
+            <input name="tax_amount" type="number" step="0.01" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Payment Method</label>
+          <select name="paid_from_account_code" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white">
+            <option value="">Supplier Credit (2000 Accounts Payable)</option>
+            <option value="1000">Paid Cash (1000 Cash in Hand)</option>
+            <option value="1100">Paid Bank / Wallet (1100 Bank)</option>
+          </select>
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="closeModal('modal-receive')" class="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Post Bill & Add Stock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Open Repair Job -->
+  <div id="modal-job" class="fixed inset-0 z-40 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+      <h3 class="text-base font-semibold mb-4">Open Vehicle Repair Job</h3>
+      <form id="form-job" class="space-y-3">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Job Number *</label>
+            <input name="job_number" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase" placeholder="JOB-002" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">License Plate *</label>
+            <input name="vehicle_plate" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase" placeholder="BA 16 CHA 4412" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Vehicle Model *</label>
+          <input name="vehicle_model" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Hyundai i20 2020" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Customer Name *</label>
+            <input name="customer_name" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Sita Gurung" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Initial Labor Charge</label>
+            <input name="labor_charge" type="number" step="0.01" min="0" value="1000" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Work Notes</label>
+          <input name="notes" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Oil service + brake inspection" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="closeModal('modal-job')" class="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Open Job</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Install Part on Job -->
+  <div id="modal-consume" class="fixed inset-0 z-40 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+      <h3 class="text-base font-semibold mb-1">Install Part on <span id="consume-job-label" class="text-indigo-600"></span></h3>
+      <p class="text-xs text-slate-500 mb-4">Deducts shelf stock and posts COGS. Requesting more than stock triggers the 409 guard.</p>
+      <form id="form-consume" class="space-y-3">
+        <input type="hidden" id="consume-job-id" name="job_id" />
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Select Part *</label>
+          <select id="consume-part" name="part_id" required onchange="suggestSellPrice()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Quantity *</label>
+            <input name="quantity" type="number" step="0.001" min="0.001" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="1" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Customer Unit Price *</label>
+            <input id="consume-sell-price" name="unit_sell_price" type="number" step="0.01" min="0" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Note</label>
+          <input name="note" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Front axle replacement" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="closeModal('modal-consume')" class="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Install Part</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Close & Invoice Job -->
+  <div id="modal-close-job" class="fixed inset-0 z-40 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+      <h3 class="text-base font-semibold mb-1">Close & Bill <span id="close-job-label" class="text-indigo-600"></span></h3>
+      <p class="text-xs text-slate-500 mb-4">Posts customer revenue, locks the job as INVOICED, and calculates exact profit margin.</p>
+      <form id="form-close-job" class="space-y-3">
+        <input type="hidden" id="close-job-id" name="job_id" />
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Settlement Account</label>
+          <select name="payment_account_code" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white">
+            <option value="1000">1000 — Cash in Hand</option>
+            <option value="1100">1100 — Bank / Digital Wallet</option>
+            <option value="1300">1300 — Customer Credit (Receivable)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Final Labor Charge</label>
+          <input id="close-job-labor" name="final_labor_charge" type="number" step="0.01" min="0" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="closeModal('modal-close-job')" class="px-3 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Finalize & Invoice</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Job Profit Summary Result -->
+  <div id="modal-profit" class="fixed inset-0 z-40 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-semibold text-slate-900">Job Invoice & Profit Breakdown</h3>
+        <span class="rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold px-2.5 py-0.5">INVOICED</span>
+      </div>
+      <div id="profit-body" class="space-y-2 text-sm"></div>
+      <div class="flex justify-end pt-5">
+        <button onclick="closeModal('modal-profit')" class="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

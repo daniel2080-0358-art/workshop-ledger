@@ -1,0 +1,15 @@
+# Virtual environment
+venv/
+.venv/
+
+# Secrets
+.env
+
+# Python & Pytest caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# macOS / Editor clutter
+.DS_Store
+.vscode/
